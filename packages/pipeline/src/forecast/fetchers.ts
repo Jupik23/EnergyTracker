@@ -8,11 +8,21 @@ export type Fetcher = <T>(url: string) => Promise<T>;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /**
+ * The previous-runs archive answers large requests slowly from some networks
+ * (GitHub Actions runners time out at 30 s), so give it more time and retries.
+ */
+const SLOW_HOSTS: Record<string, Parameters<typeof fetchJson>[1]> = {
+  'previous-runs-api.open-meteo.com': { timeoutMs: 120_000, retries: 5, backoffMs: 15_000 },
+};
+
+export const defaultFetcher: Fetcher = <T>(url: string) => fetchJson<T>(url, SLOW_HOSTS[new URL(url).host]);
+
+/**
  * Wraps a fetcher with a minimum delay between requests to the same host.
  * Energy-Charts answers 429 to a few requests per second, and Open-Meteo
  * counts long multi-variable requests as many calls (600/min on the free tier).
  */
-export function politeFetcher(minGapMs: Record<string, number>, base: Fetcher = fetchJson): Fetcher {
+export function politeFetcher(minGapMs: Record<string, number>, base: Fetcher = defaultFetcher): Fetcher {
   const last = new Map<string, number>();
   return async <T>(url: string) => {
     const host = new URL(url).host;

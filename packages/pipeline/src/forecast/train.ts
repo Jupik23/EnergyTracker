@@ -1,13 +1,16 @@
 /**
  * Weekly training job (see .github/workflows/train-forecast.yml).
  *
- *   npx tsx packages/pipeline/src/forecast/train.ts --out data-out [--cache dir]
+ *   npx tsx packages/pipeline/src/forecast/train.ts --out data-out [--cache dir] [--weather-store dir]
  *
  * For every configured country: downloads ~3 years of hourly prices and
  * carbon intensity plus the archived weather forecasts at leads 1..7, fits the
  * price and CO₂ models, measures them on the last 8 weeks, and writes
  *   v1/models/<country>.json           both models + hold-out accuracy
  *   v1/<country>/prices-year.json      last 365 days of hourly prices (tariff comparison)
+ *
+ * With --weather-store, archived weather forecasts are read from and written
+ * back to that directory, so only the missing days are downloaded.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import type { PricesYear } from '@energy/core';
@@ -16,7 +19,7 @@ import { parseArgs } from 'node:util';
 import { FORECAST_CONFIGS } from './config';
 import { DEFAULT_GAPS, cachedFetcher, politeFetcher } from './fetchers';
 import { fetchCo2History, fetchPriceHistory, toHourlySeries, type HourlySeries } from './history';
-import { daysAgo, loadWeatherHistory } from './load';
+import { daysAgo, loadWeatherHistory, loadWeatherWithStore } from './load';
 import { trainForecastModel } from './model';
 import { fetchEurPlnRange, NBP_SOURCE } from '../sources/nbp';
 import { PSE_SOURCE, fetchRceRange } from '../sources/pse';
@@ -31,9 +34,12 @@ async function main() {
       out: { type: 'string', default: 'data-out' },
       cache: { type: 'string' },
       countries: { type: 'string' },
+      'weather-store': { type: 'string' },
     },
   });
-  const root = resolve(process.env.INIT_CWD ?? process.cwd(), values.out!);
+  const cwd = process.env.INIT_CWD ?? process.cwd();
+  const root = resolve(cwd, values.out!);
+  const store = values['weather-store'] && resolve(cwd, values['weather-store']);
   let get = politeFetcher(DEFAULT_GAPS);
   if (values.cache) get = cachedFetcher(values.cache, get);
   const now = new Date();
@@ -44,7 +50,9 @@ async function main() {
     console.log(`[${cfg.country}] downloading history ${ARCHIVE_START}..${to}`);
     const price = await fetchPriceHistory(cfg.biddingZone, ARCHIVE_START, to, get);
     const co2 = await fetchCo2History(cfg.country, ARCHIVE_START, to, get);
-    const weather = await loadWeatherHistory(cfg, ARCHIVE_START, to, get);
+    const weather = store
+      ? await loadWeatherWithStore(cfg, ARCHIVE_START, to, get, store)
+      : await loadWeatherHistory(cfg, ARCHIVE_START, to, get);
     console.log(
       `[${cfg.country}] ${price.size} price h, ${co2.size} CO₂ h, ${weather.get(1)?.size ?? 0} weather h`,
     );
