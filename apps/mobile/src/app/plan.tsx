@@ -4,6 +4,7 @@ import { bestWindows, windowStartingAt, type Point } from '@energy/core';
 import { Screen } from '../components/Screen';
 import { TimeColumns, type Column } from '../components/TimeColumns';
 import { Card, Chip, LegendItem, Muted } from '../components/ui';
+import { WeekForecast } from '../components/WeekForecast';
 import { APPLIANCES } from '../lib/appliances';
 import { useData } from '../lib/data';
 import { co2Series } from '../lib/derive';
@@ -11,12 +12,14 @@ import { formatMoney, formatNumber, formatPricePerKwh, formatRange, toHourly } f
 import { FONT, useTheme } from '../lib/theme';
 
 type Mode = 'cheap' | 'clean';
+type Range = 'hours' | 'week';
 
 export default function Planner() {
   const t = useTheme();
   const { snapshot: s } = useData();
   const [applianceId, setApplianceId] = useState(APPLIANCES[0]!.id);
   const [mode, setMode] = useState<Mode>('cheap');
+  const [range, setRange] = useState<Range>('hours');
   const appliance = APPLIANCES.find((a) => a.id === applianceId)!;
   const now = new Date();
 
@@ -71,93 +74,106 @@ export default function Planner() {
 
   return (
     <Screen title="Kiedy włączyć?">
-      <Card title="Urządzenie">
-        <View style={styles.chips}>
-          {APPLIANCES.map((a) => (
-            <Chip
-              key={a.id}
-              label={`${a.icon} ${a.name}`}
-              selected={a.id === applianceId}
-              onPress={() => setApplianceId(a.id)}
-            />
-          ))}
-        </View>
-        <Muted>
-          Czas pracy {formatNumber(appliance.durationMinutes / 60, 1)} h · ok.{' '}
-          {formatNumber(appliance.kwh, 1)} kWh na cykl
-        </Muted>
-        <View style={styles.chips}>
-          <Chip label="💰 Najtaniej" selected={mode === 'cheap'} onPress={() => setMode('cheap')} />
-          <Chip label="🌱 Najczyściej" selected={mode === 'clean'} onPress={() => setMode('clean')} />
-        </View>
-      </Card>
+      <View style={styles.chips} accessibilityRole="tablist">
+        <Chip label="⏰ Najbliższe godziny" selected={range === 'hours'} onPress={() => setRange('hours')} />
+        <Chip label="🌦️ Cały tydzień" selected={range === 'week'} onPress={() => setRange('week')} />
+      </View>
 
-      {s && result && (
-        <Card title={mode === 'cheap' ? 'Najtańsze terminy' : 'Najczystsze terminy'}>
-          {result.windows.length === 0 ? (
+      {range === 'week' ? (
+        <WeekForecast />
+      ) : (
+        <>
+          <Card title="Urządzenie">
+            <View style={styles.chips}>
+              {APPLIANCES.map((a) => (
+                <Chip
+                  key={a.id}
+                  label={`${a.icon} ${a.name}`}
+                  selected={a.id === applianceId}
+                  onPress={() => setApplianceId(a.id)}
+                />
+              ))}
+            </View>
             <Muted>
-              {mode === 'clean'
-                ? 'Brak prognozy emisyjności dla tego kraju — spróbuj trybu „Najtaniej”.'
-                : 'Brak cen na najbliższe godziny.'}
+              Czas pracy {formatNumber(appliance.durationMinutes / 60, 1)} h · ok.{' '}
+              {formatNumber(appliance.kwh, 1)} kWh na cykl
             </Muted>
-          ) : (
-            result.windows.map((w, i) => (
-              <View
-                key={w.start}
-                style={[
-                  styles.row,
-                  i > 0 && { borderTopColor: t.grid, borderTopWidth: StyleSheet.hairlineWidth },
-                ]}
-              >
-                <Text style={[styles.rank, { color: i === 0 ? t.accent : t.textMuted }]}>{i + 1}</Text>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.when, { color: t.text }]}>
-                    {formatRange(w.start, w.end, s.timezone)}
-                  </Text>
-                  <Text style={{ color: t.textMuted, fontSize: FONT.small }}>
-                    średnio {unit(w.avg)}
-                    {saving(w.avg) ? ` · ${saving(w.avg)}` : ''}
-                  </Text>
-                </View>
-              </View>
-            ))
+            <View style={styles.chips}>
+              <Chip label="💰 Najtaniej" selected={mode === 'cheap'} onPress={() => setMode('cheap')} />
+              <Chip label="🌱 Najczyściej" selected={mode === 'clean'} onPress={() => setMode('clean')} />
+            </View>
+          </Card>
+
+          {s && result && (
+            <Card title={mode === 'cheap' ? 'Najtańsze terminy' : 'Najczystsze terminy'}>
+              {result.windows.length === 0 ? (
+                <Muted>
+                  {mode === 'clean'
+                    ? 'Brak prognozy emisyjności dla tego kraju — spróbuj trybu „Najtaniej”.'
+                    : 'Brak cen na najbliższe godziny.'}
+                </Muted>
+              ) : (
+                result.windows.map((w, i) => (
+                  <View
+                    key={w.start}
+                    style={[
+                      styles.row,
+                      i > 0 && { borderTopColor: t.grid, borderTopWidth: StyleSheet.hairlineWidth },
+                    ]}
+                  >
+                    <Text style={[styles.rank, { color: i === 0 ? t.accent : t.textMuted }]}>{i + 1}</Text>
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.when, { color: t.text }]}>
+                        {formatRange(w.start, w.end, s.timezone)}
+                      </Text>
+                      <Text style={{ color: t.textMuted, fontSize: FONT.small }}>
+                        średnio {unit(w.avg)}
+                        {saving(w.avg) ? ` · ${saving(w.avg)}` : ''}
+                      </Text>
+                    </View>
+                  </View>
+                ))
+              )}
+              {result.baseline && (
+                <Muted>Gdybyś włączył(a) teraz: średnio {unit(result.baseline.avg)}.</Muted>
+              )}
+            </Card>
           )}
-          {result.baseline && <Muted>Gdybyś włączył(a) teraz: średnio {unit(result.baseline.avg)}.</Muted>}
-        </Card>
-      )}
 
-      {s && columns.length > 0 && (
-        <Card
-          title="Najbliższe godziny"
-          subtitle={mode === 'cheap' ? 'Cena hurtowa, średnia godzinowa' : 'Emisyjność, g CO₂/kWh'}
-        >
-          <TimeColumns
-            columns={columns}
-            timeZone={s.timezone}
-            nowMs={now.getTime()}
-            defaultIndex={best ? columns.findIndex((c) => c.segments[0]!.key === 'best') : 0}
-            accessibilityLabel="Wartości w najbliższych godzinach z zaznaczonym najlepszym terminem"
-            formatTick={(v) =>
-              mode === 'cheap' && result?.price
-                ? result.price.currency === 'PLN'
-                  ? formatNumber(v / 1000, 2)
-                  : formatNumber(v / 10)
-                : formatNumber(v)
-            }
-            describe={(c) => unit(c.segments[0]!.value)}
-          />
-          <View style={styles.chips}>
-            <LegendItem color={t.accent} label="Najlepszy termin" />
-            <LegendItem color={t.deemph} label="Pozostałe godziny" />
-          </View>
-        </Card>
-      )}
+          {s && columns.length > 0 && (
+            <Card
+              title="Najbliższe godziny"
+              subtitle={mode === 'cheap' ? 'Cena hurtowa, średnia godzinowa' : 'Emisyjność, g CO₂/kWh'}
+            >
+              <TimeColumns
+                columns={columns}
+                timeZone={s.timezone}
+                nowMs={now.getTime()}
+                defaultIndex={best ? columns.findIndex((c) => c.segments[0]!.key === 'best') : 0}
+                accessibilityLabel="Wartości w najbliższych godzinach z zaznaczonym najlepszym terminem"
+                formatTick={(v) =>
+                  mode === 'cheap' && result?.price
+                    ? result.price.currency === 'PLN'
+                      ? formatNumber(v / 1000, 2)
+                      : formatNumber(v / 10)
+                    : formatNumber(v)
+                }
+                describe={(c) => unit(c.segments[0]!.value)}
+              />
+              <View style={styles.chips}>
+                <LegendItem color={t.accent} label="Najlepszy termin" />
+                <LegendItem color={t.deemph} label="Pozostałe godziny" />
+              </View>
+            </Card>
+          )}
 
-      <Muted>
-        Ceny to stawki hurtowe z rynku dnia następnego (dla Polski: RCE z PSE). Przy taryfie dynamicznej
-        rachunek zależy od nich, ale dochodzą opłaty dystrybucyjne, marża sprzedawcy i VAT — liczy się różnica
-        między godzinami, nie sama kwota.
-      </Muted>
+          <Muted>
+            Ceny to stawki hurtowe z rynku dnia następnego (dla Polski: RCE z PSE). Przy taryfie dynamicznej
+            rachunek zależy od nich, ale dochodzą opłaty dystrybucyjne, marża sprzedawcy i VAT — liczy się
+            różnica między godzinami, nie sama kwota.
+          </Muted>
+        </>
+      )}
     </Screen>
   );
 }

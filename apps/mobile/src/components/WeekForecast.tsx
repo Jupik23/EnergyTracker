@@ -1,9 +1,8 @@
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { DayTone, ForecastDay, ForecastFile } from '@energy/core';
-import { Screen } from '../components/Screen';
-import { TimeColumns, type Column } from '../components/TimeColumns';
-import { Card, Chip, LegendItem, Muted } from '../components/ui';
+import { TimeColumns, type Column } from './TimeColumns';
+import { Card, Chip, LegendItem, Muted } from './ui';
 import { useData } from '../lib/data';
 import { formatNumber, formatPricePerKwh, formatTime, localDay } from '../lib/format';
 import { useRemoteJson } from '../lib/remote';
@@ -41,7 +40,8 @@ function weatherIcons(d: ForecastDay): string {
   return icons.join(' ');
 }
 
-export default function Forecast() {
+/** 7-day price and CO₂ outlook; shown as the "Cały tydzień" view of the planner. */
+export function WeekForecast() {
   const t = useTheme();
   const { zone } = useData();
   const remote = useRemoteJson<ForecastFile>(`${zone}/forecast.json`);
@@ -80,7 +80,7 @@ export default function Forecast() {
   const acc7 = accuracy?.find((a) => a.horizon === 7);
 
   return (
-    <Screen title="Prognoza na 7 dni">
+    <>
       {remote.status === 'loading' && <ActivityIndicator style={{ marginTop: 32 }} />}
       {remote.status === 'missing' && (
         <Card>
@@ -229,7 +229,7 @@ export default function Forecast() {
           </Card>
         </>
       )}
-    </Screen>
+    </>
   );
 }
 
