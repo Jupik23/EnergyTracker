@@ -40,6 +40,13 @@ export default function About() {
   const { snapshot } = useData();
   return (
     <Screen title="Źródła i metoda" showZonePicker={false}>
+      <Card title="🧾 Porównanie taryf" subtitle="G11, G12, G12w, G13 i taryfa dynamiczna">
+        <Muted>Sprawdź, ile zapłacisz w każdej taryfie przy Twoim zużyciu i godzinach pracy urządzeń.</Muted>
+        <Link href="/tariffs" style={[styles.link, { color: t.accent }]}>
+          Porównaj taryfy →
+        </Link>
+      </Card>
+
       <Card title="🏠 Inteligentny dom" subtitle="Home Assistant, Shelly i własne integracje">
         <Muted>
           Niech bojler, grzejnik czy ładowarka same włączają się, gdy prąd jest najtańszy lub najczystszy.
