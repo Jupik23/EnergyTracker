@@ -4,15 +4,19 @@ import {
   DSOS,
   PROFILE_PRESETS,
   costOf,
+  MeterCsvError,
   marginalPrice,
+  parseMeterCsv,
   shiftUsage,
   syntheticProfile,
   tariffOptions,
   type CostBreakdown,
+  type MeterParseResult,
   type PricesYear,
   type ProfileKind,
   type TariffOption,
 } from '@energy/core';
+import { MeterUpload, type MeterFile } from '../components/MeterUpload';
 import { Screen } from '../components/Screen';
 import { Card, Chip, Muted } from '../components/ui';
 import { useData } from '../lib/data';
@@ -48,6 +52,8 @@ export default function Tariffs() {
   const [shift, setShift] = useState(0.15);
   const [margin, setMargin] = useState(0.06);
   const [open, setOpen] = useState<string | null>(null);
+  const [source, setSource] = useState<'profile' | 'file'>('profile');
+  const [meterFile, setMeterFile] = useState<MeterFile | null>(null);
   const year = useRemoteJson<PricesYear>(zone === 'pl' ? 'pl/prices-year.json' : null);
 
   const dso = DSOS.find((d) => d.id === dsoId)!;
@@ -69,10 +75,27 @@ export default function Tariffs() {
     };
   }, [year]);
 
+  const meter = useMemo((): { parsed: MeterParseResult | null; error: string | null } => {
+    if (!meterFile) return { parsed: null, error: null };
+    try {
+      return {
+        parsed: parseMeterCsv(meterFile.text, {
+          valueColumn: meterFile.valueColumn,
+          timeConvention: meterFile.timeConvention,
+        }),
+        error: null,
+      };
+    } catch (e) {
+      if (e instanceof MeterCsvError) return { parsed: null, error: e.message };
+      return { parsed: null, error: 'Nie rozpoznałem formatu pliku.' };
+    }
+  }, [meterFile]);
+  const fromFile = source === 'file' ? meter.parsed : null;
+
   const rows: Row[] = useMemo(() => {
     const end = market?.end ?? fallbackEnd;
     const start = market?.start ?? end - 365 * 24 * HOUR;
-    const usage = syntheticProfile(kind, annualKwh, start, end);
+    const usage = fromFile ? fromFile.usage : syntheticProfile(kind, annualKwh, start, end);
     const options = tariffOptions(dso, market ? { marginPerKwh: margin, monthlyFee: 0 } : undefined);
     return options
       .map((option) => {
@@ -80,7 +103,15 @@ export default function Tariffs() {
         return { option, cost: costOf(option, shifted, { phases, marketPrice: market?.price }) };
       })
       .sort((a, b) => a.cost.total - b.cost.total);
-  }, [dso, kind, annualKwh, shift, margin, phases, market, fallbackEnd]);
+  }, [dso, kind, annualKwh, shift, margin, phases, market, fallbackEnd, fromFile]);
+
+  // Annualise short files so totals read as "per year" like the profiles.
+  const yearFactor = fromFile && fromFile.days < 350 ? 365 / fromFile.days : 1;
+  const missingPriceShare = useMemo(() => {
+    if (!fromFile || !market) return 0;
+    const missing = fromFile.usage.filter((u) => market.price(u.t) === undefined).length;
+    return missing / fromFile.usage.length;
+  }, [fromFile, market]);
 
   const g11 = rows.find((r) => r.option.tariff.group === 'G11' && r.option.energy.kind === 'regulated');
   const maxTotal = Math.max(...rows.map((r) => r.cost.total));
@@ -112,31 +143,51 @@ export default function Tariffs() {
 
       <Card title="Twoje zużycie">
         <View style={styles.chips}>
-          {PROFILE_PRESETS.map((p) => (
-            <Chip
-              key={p.kind}
-              label={p.label}
-              selected={p.kind === kind}
-              onPress={() => {
-                setKind(p.kind);
-                setAnnualKwh(p.annualKwh);
-              }}
-            />
-          ))}
+          <Chip label="📊 Typowy dom" selected={source === 'profile'} onPress={() => setSource('profile')} />
+          <Chip
+            label="📄 Dane z mojego licznika"
+            selected={source === 'file'}
+            onPress={() => setSource('file')}
+          />
         </View>
-        <Muted>{PROFILE_PRESETS.find((p) => p.kind === kind)!.description}. Rocznie:</Muted>
-        <View style={styles.chips}>
-          {[...new Set([...KWH_CHOICES, annualKwh])]
-            .sort((a, b) => a - b)
-            .map((k) => (
-              <Chip
-                key={k}
-                label={`${formatNumber(k)} kWh`}
-                selected={k === annualKwh}
-                onPress={() => setAnnualKwh(k)}
-              />
-            ))}
-        </View>
+        {source === 'file' ? (
+          <MeterUpload
+            file={meterFile}
+            parsed={meter.parsed}
+            error={meter.error}
+            missingPriceShare={missingPriceShare}
+            onChange={setMeterFile}
+          />
+        ) : (
+          <>
+            <View style={styles.chips}>
+              {PROFILE_PRESETS.map((p) => (
+                <Chip
+                  key={p.kind}
+                  label={p.label}
+                  selected={p.kind === kind}
+                  onPress={() => {
+                    setKind(p.kind);
+                    setAnnualKwh(p.annualKwh);
+                  }}
+                />
+              ))}
+            </View>
+            <Muted>{PROFILE_PRESETS.find((p) => p.kind === kind)!.description}. Rocznie:</Muted>
+            <View style={styles.chips}>
+              {[...new Set([...KWH_CHOICES, annualKwh])]
+                .sort((a, b) => a - b)
+                .map((k) => (
+                  <Chip
+                    key={k}
+                    label={`${formatNumber(k)} kWh`}
+                    selected={k === annualKwh}
+                    onPress={() => setAnnualKwh(k)}
+                  />
+                ))}
+            </View>
+          </>
+        )}
         <Muted>Ile zużycia przesuniesz w tańsze godziny (pranie, zmywarka, bojler, auto na timerze)?</Muted>
         <View style={styles.chips}>
           {SHIFT_CHOICES.map((s) => (
@@ -162,10 +213,18 @@ export default function Tariffs() {
 
       <Card
         title="Ile zapłacisz w rok"
-        subtitle="Brutto, z dystrybucją, opłatami i VAT — na cenach z ostatnich 12 miesięcy"
+        subtitle={
+          fromFile
+            ? `Brutto, na Twoim zużyciu z pliku (${formatNumber(fromFile.totalKwh * yearFactor)} kWh/rok)` +
+              (yearFactor > 1 ? ` — przeliczone na rok z ${fromFile.days} dni` : '')
+            : 'Brutto, z dystrybucją, opłatami i VAT — na cenach z ostatnich 12 miesięcy'
+        }
       >
+        {source === 'file' && !fromFile && (
+          <Muted>Wybierz plik powyżej — do tego czasu liczymy typowy dom.</Muted>
+        )}
         {rows.map((r, i) => {
-          const diff = g11 ? r.cost.total - g11.cost.total : 0;
+          const diff = g11 ? (r.cost.total - g11.cost.total) * yearFactor : 0;
           const expanded = open === r.option.id;
           return (
             <Pressable
@@ -189,7 +248,7 @@ export default function Tariffs() {
                   </Text>
                 </View>
                 <View style={{ alignItems: 'flex-end' }}>
-                  <Text style={[styles.total, { color: t.text }]}>{zl(r.cost.total)}</Text>
+                  <Text style={[styles.total, { color: t.text }]}>{zl(r.cost.total * yearFactor)}</Text>
                   {g11 && r !== g11 && (
                     <Text
                       style={{
@@ -214,7 +273,7 @@ export default function Tariffs() {
                   }}
                 />
               </View>
-              {expanded && <Breakdown row={r} />}
+              {expanded && <Breakdown row={r} factor={yearFactor} />}
             </Pressable>
           );
         })}
@@ -223,10 +282,10 @@ export default function Tariffs() {
 
       <Card title="Jak to liczymy">
         <Muted>
-          Zużycie to typowy profil godzinowy dla wybranego typu domu (nie Twoje dane z licznika — import z
-          eLicznika dodamy wkrótce). Część zużycia z każdego dnia przenosimy w najtańsze godziny danej taryfy.
-          Stawki: taryfy operatorów i sprzedawców z urzędu na 2026 r. zatwierdzone przez URE, opłata mocowa,
-          OZE, kogeneracyjna, jakościowa, akcyza i VAT 23%.
+          Zużycie to Twoje dane godzinowe z pliku licznika albo typowy profil godzinowy dla wybranego typu
+          domu. Część zużycia z każdego dnia przenosimy w najtańsze godziny danej taryfy. Stawki: taryfy
+          operatorów i sprzedawców z urzędu na 2026 r. zatwierdzone przez URE, opłata mocowa, OZE,
+          kogeneracyjna, jakościowa, akcyza i VAT 23%.
           {!dso.verified &&
             ' Stawki PGE Dystrybucja pochodzą ze źródła pośredniego — sprawdź je na fakturze.'}
         </Muted>
@@ -242,14 +301,14 @@ export default function Tariffs() {
   );
 }
 
-function Breakdown({ row }: { row: Row }) {
+function Breakdown({ row, factor }: { row: Row; factor: number }) {
   const t = useTheme();
   const c = row.cost;
   const items: [string, number][] = [
-    ['Energia', c.energy],
-    ['Dystrybucja zmienna (z opłatami)', c.distributionVariable],
-    ['Opłaty stałe (sieć, abonament, mocowa)', c.fixed],
-    ['VAT', c.vat],
+    ['Energia', c.energy * factor],
+    ['Dystrybucja zmienna (z opłatami)', c.distributionVariable * factor],
+    ['Opłaty stałe (sieć, abonament, mocowa)', c.fixed * factor],
+    ['VAT', c.vat * factor],
   ];
   return (
     <View style={{ gap: 4, marginTop: 4 }}>

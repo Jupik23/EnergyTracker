@@ -2,6 +2,7 @@ export * from './forecast';
 export * from './fuels';
 export * from './history';
 export * from './holidays';
+export * from './meterCsv';
 export * from './mix';
 export * from './profiles';
 export * from './tariffs';
